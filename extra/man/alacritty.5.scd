@@ -777,10 +777,15 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 		Multiple modifiers can be combined using _|_, like this: _"Control |
 		Shift"_.
 
-	*mode* = _"AppCursor"_ | _"AppKeypad"_ | _"Search"_ | _"Alt"_ | _"Vi"_
+	*mode* = _"AppCursor"_ | _"AppKeypad"_ | _"Search"_ | _"Alt"_ | _"Vi"_ | _"Kitty"_
 
 		This defines a terminal mode which must be active for this binding to
 		have an effect.
+
+		_"Kitty"_ is active while the application has negotiated the Kitty keyboard
+		protocol (any of its flags). Bind a chord with _"~Kitty"_ to let an
+		application that encodes its own keys receive it instead of the terminal
+		handling it.
 
 		Prepending _~_ to a mode will require the mode to *not* = be active for
 		the binding to take effect.

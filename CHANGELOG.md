@@ -10,6 +10,11 @@ Notable changes to the `alacritty_terminal` crate are documented in its
 
 ## 0.18.0-dev
 
+### Added
+
+- `Kitty` binding mode, active while the application has negotiated the Kitty keyboard
+  protocol, so a chord can be left to the application with `~Kitty`
+
 ### Packaging
 
 - Fixed `alacritty-escapes(7)` manpage missing from macOS install

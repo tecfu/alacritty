@@ -766,6 +766,7 @@ bitflags! {
         const SEARCH                 = 0b0001_0000;
         const DISAMBIGUATE_ESC_CODES = 0b0010_0000;
         const REPORT_ALL_KEYS_AS_ESC = 0b0100_0000;
+        const KITTY                  = 0b1000_0000;
     }
 }
 
@@ -785,6 +786,9 @@ impl BindingMode {
             BindingMode::REPORT_ALL_KEYS_AS_ESC,
             mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC),
         );
+        // Any active Kitty keyboard protocol flag means the application asked to
+        // decode keys itself, so a binding can stay out of the way with `~Kitty`.
+        binding_mode.set(BindingMode::KITTY, mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
         binding_mode
     }
 }
@@ -807,7 +811,8 @@ impl<'a> Deserialize<'a> for ModeWrapper {
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str(
-                    "a combination of AppCursor | AppKeypad | Alt | Vi, possibly with negation (~)",
+                    "a combination of AppCursor | AppKeypad | Alt | Vi | Search | Kitty, possibly \
+                     with negation (~)",
                 )
             }
 
@@ -830,6 +835,8 @@ impl<'a> Deserialize<'a> for ModeWrapper {
                         "~vi" => res.not_mode |= BindingMode::VI,
                         "search" => res.mode |= BindingMode::SEARCH,
                         "~search" => res.not_mode |= BindingMode::SEARCH,
+                        "kitty" => res.mode |= BindingMode::KITTY,
+                        "~kitty" => res.not_mode |= BindingMode::KITTY,
                         _ => return Err(E::invalid_value(Unexpected::Str(modifier), &self)),
                     }
                 }
@@ -1448,5 +1455,99 @@ mod tests {
         assert!(binding.is_triggered_by(BindingMode::VI, mods, &t));
         assert!(!binding.is_triggered_by(BindingMode::ALT_SCREEN, mods, &t));
         assert!(!binding.is_triggered_by(BindingMode::ALT_SCREEN | BindingMode::VI, mods, &t));
+    }
+
+    #[test]
+    fn binding_mode_parses_kitty() {
+        #[derive(Deserialize)]
+        struct ModeOnly {
+            mode: ModeWrapper,
+        }
+
+        let parsed: ModeOnly = toml::from_str("mode = \"Kitty\"").unwrap();
+        assert_eq!(parsed.mode.mode, BindingMode::KITTY);
+        assert_eq!(parsed.mode.not_mode, BindingMode::empty());
+
+        let parsed: ModeOnly = toml::from_str("mode = \"~Kitty|Search\"").unwrap();
+        assert_eq!(parsed.mode.not_mode, BindingMode::KITTY);
+        assert_eq!(parsed.mode.mode, BindingMode::SEARCH);
+
+        // An unknown mode is still rejected, so a typo cannot silently pass.
+        assert!(toml::from_str::<ModeOnly>("mode = \"Kittyy\"").is_err());
+    }
+
+    #[test]
+    fn kitty_mode_tracks_keyboard_protocol() {
+        let plain = TermMode::SHOW_CURSOR | TermMode::ALT_SCREEN;
+        assert!(!BindingMode::new(&plain, false).contains(BindingMode::KITTY));
+
+        // Any single Kitty flag means the application decodes its own keys.
+        for flag in [
+            TermMode::DISAMBIGUATE_ESC_CODES,
+            TermMode::REPORT_EVENT_TYPES,
+            TermMode::REPORT_ALTERNATE_KEYS,
+            TermMode::REPORT_ALL_KEYS_AS_ESC,
+        ] {
+            let negotiated = plain | flag;
+            assert!(
+                BindingMode::new(&negotiated, false).contains(BindingMode::KITTY),
+                "{flag:?} must activate the Kitty binding mode"
+            );
+            // `~Kitty` therefore keeps a binding out of the way, while `+Kitty` requires it.
+            let notmode = BindingMode::KITTY;
+            let mode = BindingMode::new(&negotiated, false);
+            assert!(!MockBinding { notmode, ..MockBinding::default() }.is_triggered_by(
+                mode,
+                ModifiersState::empty(),
+                &0
+            ));
+            assert!(MockBinding { mode: BindingMode::KITTY, ..MockBinding::default() }
+                .is_triggered_by(mode, ModifiersState::empty(), &0));
+        }
+    }
+
+    /// The whole config path: a real `keyboard.bindings` entry written the way a user
+    /// would write it, parsed by the deserializer the configuration actually uses.
+    #[test]
+    fn configured_binding_defers_to_kitty_protocol() {
+        #[derive(Deserialize)]
+        struct Shell {
+            bindings: Vec<toml::Value>,
+        }
+
+        let mut parsed: Shell = toml::from_str(
+            r#"
+            bindings = [
+              { key = "J", mods = "Control|Shift", action = "ScrollLineDown", mode = "~Kitty" },
+            ]
+            "#,
+        )
+        .unwrap();
+        let bindings = crate::config::ui_config::deserialize_bindings::<BindingKey>(
+            &mut parsed.bindings,
+            Vec::new(),
+        );
+
+        // The binding must survive the real deserializer, not be logged and dropped.
+        assert_eq!(parsed.bindings.len(), 1);
+        let binding = &bindings[0];
+
+        assert_eq!(binding.notmode, BindingMode::KITTY);
+        assert_eq!(binding.mode, BindingMode::empty());
+        let trigger = BindingKey::Keycode {
+            key: Key::Character("j".into()),
+            location: KeyLocation::Any,
+        };
+        let mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
+
+        // A shell with no keyboard protocol: the terminal keeps the chord for scrolling.
+        assert!(binding.is_triggered_by(BindingMode::APP_CURSOR, mods, &trigger));
+        // An application that negotiated the Kitty protocol (pi): the chord is its own.
+        assert!(!binding.is_triggered_by(BindingMode::KITTY, mods, &trigger));
+        assert!(!binding.is_triggered_by(
+            BindingMode::KITTY | BindingMode::ALT_SCREEN,
+            mods,
+            &trigger
+        ));
     }
 }
