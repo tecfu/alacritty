@@ -28,6 +28,10 @@
 >   whitespace / spurious spaces at soft-wrap joins in copied selections)
 > - Fix keyboard input dying after leaving Vi mode on X11 with IMEs like
 >   fcitx5 (upstream issue #8907)
+> - `Kitty` binding mode: `mode = "~Kitty"` keeps a chord out of the way while
+>   the application has negotiated the Kitty keyboard protocol, so e.g.
+>   `Ctrl+Shift+J` scrolls a shell but reaches an application that decodes its
+>   own keys
 
 Alacritty is a modern terminal emulator that comes with sensible defaults, but
 allows for extensive [configuration](#configuration). By integrating with other
